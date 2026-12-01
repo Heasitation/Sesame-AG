@@ -1,0 +1,113 @@
+name: Fork Build APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "构建类型 (release 会使用临时签名，debug 使用默认调试签名)"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
+
+env:
+  CI: "true"
+  JAVA_DISTRIBUTION: "oracle"
+  JAVA_VERSION: "17.0.1"
+  ANDROID_PLATFORM: "android-37.0"
+  ANDROID_BUILD_TOOLS: "37.0.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: ${{ env.JAVA_DISTRIBUTION }}
+          java-version: ${{ env.JAVA_VERSION }}
+          architecture: x64
+          cache: gradle
+
+      - name: Pin Gradle Java Home
+        run: echo "ORG_GRADLE_JAVA_HOME=${JAVA_HOME}" >> "$GITHUB_ENV"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install Required Android SDK Packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;${ANDROID_PLATFORM}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}"
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: wrapper
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ inputs.build_type }}" == "release" ]]; then
+            ./gradlew --no-daemon --stacktrace assembleRelease
+          else
+            ./gradlew --no-daemon --stacktrace assembleDebug
+          fi
+
+      - name: Sign Release APKs (Temp Keystore)
+        if: inputs.build_type == 'release'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out-apks
+          keytool -genkeypair -v \
+            -keystore "${RUNNER_TEMP}/temp.jks" \
+            -alias tempkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=ForkBuild,OU=Dev,O=Local,L=Local,ST=Local,C=CN"
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
+          for apk in app/build/outputs/apk/release/*.apk; do
+            base="$(basename "$apk" .apk)"
+            "${APKSIGNER}" sign \
+              --ks "${RUNNER_TEMP}/temp.jks" \
+              --ks-key-alias tempkey \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --out "out-apks/${base}-signed.apk" \
+              "$apk"
+          done
+
+      - name: Collect Debug APKs
+        if: inputs.build_type == 'debug'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out-apks
+          cp app/build/outputs/apk/debug/*.apk out-apks/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sesame-AG-APKs
+          path: out-apks/*.apk
+          if-no-files-found: error
