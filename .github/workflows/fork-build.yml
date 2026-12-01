@@ -72,27 +72,27 @@ jobs:
             ./gradlew --no-daemon --stacktrace assembleDebug
           fi
 
-      - name: Sign Release APKs (Temp Keystore)
+            - name: Sign Release APKs (Fixed Keystore)
         if: inputs.build_type == 'release'
         shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p out-apks
-          keytool -genkeypair -v \
-            -keystore "${RUNNER_TEMP}/temp.jks" \
-            -alias tempkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass android -keypass android \
-            -dname "CN=ForkBuild,OU=Dev,O=Local,L=Local,ST=Local,C=CN"
+          echo "${SIGNING_KEY}" | base64 -d > "${RUNNER_TEMP}/release.jks"
 
           APKSIGNER="${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
           for apk in app/build/outputs/apk/release/*.apk; do
             base="$(basename "$apk" .apk)"
             "${APKSIGNER}" sign \
-              --ks "${RUNNER_TEMP}/temp.jks" \
-              --ks-key-alias tempkey \
-              --ks-pass pass:android \
-              --key-pass pass:android \
+              --ks "${RUNNER_TEMP}/release.jks" \
+              --ks-key-alias "${KEY_ALIAS}" \
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --key-pass env:KEY_PASSWORD \
               --out "out-apks/${base}-signed.apk" \
               "$apk"
           done
