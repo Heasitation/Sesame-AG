@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "构建类型 (release 会使用临时签名，debug 使用默认调试签名)"
+        description: "构建类型 (release 使用固定签名，debug 使用调试签名)"
         required: true
         default: "release"
         type: choice
@@ -72,7 +72,7 @@ jobs:
             ./gradlew --no-daemon --stacktrace assembleDebug
           fi
 
-            - name: Sign Release APKs (Fixed Keystore)
+      - name: Sign Release APKs (Fixed Keystore)
         if: inputs.build_type == 'release'
         shell: bash
         env:
